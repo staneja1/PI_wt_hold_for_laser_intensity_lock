@@ -1,4 +1,7 @@
 (fp_lib_table
-  (version 7)
-  (lib (name "Custom_Footprints")(type "KiCad")(uri "${KIPRJMOD}/Custom_Footprints.pretty")(options "")(descr ""))
+	(version 7)
+	(lib (name "Custom_Footprints") (type "KiCad") (uri "${KIPRJMOD}/Custom_Footprints.pretty") (options "") (descr ""))
+	(lib (name "TDA") (type "KiCad") (uri "${KIPRJMOD}/../../Sim Models/ul_TDA01H0SB1R-2/KiCADv6/footprints.pretty") (options "") (descr ""))
+	(lib (name "P091S") (type "KiCad") (uri "${KIPRJMOD}/../../Sim Models/P091S_kicad/P091S.pretty") (options "") (descr ""))
+	(lib (name "TMUX6121") (type "KiCad") (uri "${KIPRJMOD}/../../Sim Models/ul_TMUX6121DGSR/KiCADv6/footprints.pretty") (options "") (descr ""))
 )

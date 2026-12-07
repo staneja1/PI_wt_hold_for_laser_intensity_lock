@@ -1,0 +1,401 @@
+* intensity_pi_sim.lib  --  simulation models for the PI lock box (KiCad / ngspice)
+*
+* Referenced from the schematic Sim.Library fields as  ${KIPRJMOD}/intensity_pi_sim.lib
+* Keep this file next to intensity_pi.kicad_pro.
+*
+* KiCad setup:  Simulator > Settings > "Compatibility mode" = User configuration (none).
+*               Everything is plain ngspice; the TI vendor files are no longer used
+*               (they need PSpice mode and failed on "temp" in KiCad 10 on macOS).
+*
+* WHAT IS BEHAVIORAL HERE (no vendor model was in "Sim Models/"):
+*   THS4631, ADA4817, THS3091, VCA824 ......... macro-models: GBW, open-loop gain, slew limit,
+*                                               2nd pole, output swing. No noise, no input
+*                                               capacitance, no supply current, no distortion.
+*                                               THS3091 is current-feedback; this is a VFB
+*                                               approximation tuned for its G=2 stage here.
+*   LM393, 74LVC2G14, 74LVC1G08, LTV-817,
+*   TMUX6121, L78xx/L79xx, ferrite bead ....... simple functional models.
+*   Diodes / LEDs ............................. .model cards fitted to datasheet typicals.
+* To swap in a vendor model later, point that symbol's Sim.Library / Sim.Name at the vendor
+* file and re-map Sim.Pins (the pin names each vendor .subckt line uses).
+*
+* Switches and pots: change their Sim.Params in the schematic (pos=0/1, sw=0/1, r=...).
+
+*======================================================================================
+* Generic voltage-feedback op-amp macro (used by the wrappers below)
+*   gbw  : gain-bandwidth product [Hz]     aol : DC open-loop gain [V/V]
+*   sr   : slew rate [V/s]                 vh  : output headroom to each rail [V]
+*   fp2  : second pole [Hz]                rout: open-loop output resistance [ohm]
+*======================================================================================
+.subckt OPAMP_GEN INP INN VCC VEE OUT params: gbw=100e6 aol=1e4 sr=100e6 vh=1.2 fp2=300e6 rout=5
+.param cc=1e-12
+.param gm={6.2832*gbw*cc}
+.param imax={sr*cc}
+Rdiff INP INN 1e7
+Rcm1 INP 0 1e10
+Rcm2 INN 0 1e10
+* transconductance stage, tanh-limited current gives the slew rate
+Bgm 0 N1 I = {imax}*tanh({gm/imax}*V(INP,INN))
+Rp1 N1 0 {aol/gm}
+Cp1 N1 0 {cc}
+* keep the integrator node inside the rails (no unrealistic wind-up)
+Bhi HI 0 V = V(VCC)-{vh}
+Blo LO 0 V = V(VEE)+{vh}
+Dhi N1 HI DCLAMP_OA
+Dlo LO N1 DCLAMP_OA
+* second pole + output stage
+E2 N2 0 N1 0 1
+Rp2 N2 N3 1k
+Cp2 N3 0 {1/(6.2832e3*fp2)}
+Eo N4 0 N3 0 1
+Ro N4 OUT {rout}
+Rsup VCC VEE 1e6
+.model DCLAMP_OA D(is=1e-15 n=0.3)
+.ends OPAMP_GEN
+
+*======================================================================================
+* THS4631  (U8)   pins: 3=INP 2=INN 7=VCC 4=VEE 6=OUT
+*   GBP 210 MHz, SR ~900 V/us, AOL ~70 dB, swing to ~2 V of the rails at +/-15 V
+*======================================================================================
+.subckt THS4631_BEH INP INN VCC VEE OUT
+X1 INP INN VCC VEE OUT OPAMP_GEN gbw=210e6 aol=3000 sr=900e6 vh=2.0 fp2=600e6 rout=10
+.ends THS4631_BEH
+
+*======================================================================================
+* ADA4817-1 (U12, U14)   pins: 3=INP 2=INN 7=VCC 4=VEE 6=OUT 1=FB 8=PD 9=EP
+*   FB is the output brought out next to -IN (U14 uses it as its output).
+*   GBP 410 MHz, SR 870 V/us, AOL ~65 dB, swing Vs-1.2 V
+*======================================================================================
+.subckt ADA4817_BEH INP INN VCC VEE OUT FB PD EP
+X1 INP INN VCC VEE OUT OPAMP_GEN gbw=410e6 aol=1800 sr=870e6 vh=1.2 fp2=1.5e9 rout=2
+Rfb OUT FB 0.1
+Rpd PD 0 1e9
+Rep EP 0 1e9
+.ends ADA4817_BEH
+
+*======================================================================================
+* THS3091 (U13, THS3491xDDA symbol)   pins: 3=INP 2=INN 7=VCC 4=VEE 6=OUT 1=REF 8=PD 9=EP
+*   CFB part approximated as VFB: ~210 MHz closed-loop at G=2 (Rf=1.15k), SR 7300 V/us
+*   REF/PD do not exist on THS3091 (NC on the real part); EP is left floating here.
+*======================================================================================
+.subckt THS3091_BEH INP INN VCC VEE OUT REF PD EP
+X1 INP INN VCC VEE OUT OPAMP_GEN gbw=420e6 aol=1e4 sr=7.3e9 vh=1.3 fp2=1.2e9 rout=1
+Rref REF 0 1e9
+Rpd PD 0 1e9
+Rep EP 0 1e9
+.ends THS3091_BEH
+
+*======================================================================================
+* VCA824 (U11)  pins 1..14:
+*   1=VCC1 2=VG 3=VINP 4=RGP 5=RGN 6=VINN 7=VEE1 8=VEE2 9=VREF 10=OUT 11=GND 12=FB 13=NC 14=VCC2
+*   G = (RF/RG)*(1+VG), VG clamped to -1..+1 V  ->  G_max = 2*RF/RG  (datasheet form)
+*   Input buffers force VINP/VINN onto the RG pins; the RG current, scaled by (1+VG),
+*   is pulled out of FB; the output amp holds FB at VREF so VOUT = VREF + I*RF.
+*======================================================================================
+.subckt VCA824_BEH VCC1 VG VINP RGP RGN VINN VEE1 VEE2 VREF OUT GND FB NC VCC2
+E1 B1 0 VINP 0 1
+Vs1 B1 RGP 0
+E2 B2 0 VINN 0 1
+Vs2 B2 RGN 0
+Hig IG 0 Vs1 1
+Rig IG 0 1e6
+Bmul FB 0 I = V(IG)*(1+min(max(V(VG,GND),-1),1))
+Rvg VG GND 1e6
+XOA VREF FB VCC1 VEE1 OUT OPAMP_GEN gbw=1.5e9 aol=3000 sr=2.5e9 vh=1.4 fp2=3e9 rout=2
+Rinp VINP 0 1e7
+Rinn VINN 0 1e7
+Rv2 VCC2 0 1e9
+Rv3 VEE2 0 1e9
+Rgnd GND 0 1e9
+Rnc NC 0 1e9
+.ends VCA824_BEH
+
+*======================================================================================
+* LM393 (U28, U29)  pins: 1=OUTA 2=INAM 3=INAP 4=VEE 5=INBP 6=INBM 7=OUTB 8=VCC
+*   open-collector outputs sink to VEE (pin 4) when IN- > IN+; ~300 ns response
+*======================================================================================
+.subckt LM393_BEH OUTA INAM INAP VEE INBP INBM OUTB VCC
+Bca CA 0 V = 0.5*(1+tanh(2e3*(V(INAM)-V(INAP))))
+Rda CA CA2 1k
+Cda CA2 0 300p
+Sa OUTA VEE CA2 0 SW_OC
+Bcb CB 0 V = 0.5*(1+tanh(2e3*(V(INBM)-V(INBP))))
+Rdb CB CB2 1k
+Cdb CB2 0 300p
+Sb OUTB VEE CB2 0 SW_OC
+R1 INAM 0 1e9
+R2 INAP 0 1e9
+R3 INBM 0 1e9
+R4 INBP 0 1e9
+Rsup VCC VEE 30k
+.model SW_OC SW(vt=0.5 vh=0.1 ron=60 roff=1e9)
+.ends LM393_BEH
+
+*======================================================================================
+* 74LVC2G14 (U26) dual Schmitt inverter  pins: 1=A1 2=GND 3=A2 4=Y2 5=VCC 6=Y1
+*   (threshold at VCC/2, hysteresis not modelled)
+*======================================================================================
+.subckt LVC2G14_BEH A1 GND A2 Y2 VCC Y1
+B1 O1 0 V = V(GND)+V(VCC,GND)*0.5*(1-tanh(40*(V(A1,GND)-0.5*V(VCC,GND))))
+R1 O1 Y1 25
+B2 O2 0 V = V(GND)+V(VCC,GND)*0.5*(1-tanh(40*(V(A2,GND)-0.5*V(VCC,GND))))
+R2 O2 Y2 25
+Ra1 A1 GND 1e9
+Ra2 A2 GND 1e9
+Rsup VCC GND 1e6
+.ends LVC2G14_BEH
+
+*======================================================================================
+* 74LVC1G08 (U30) AND  pins: 1=A 2=B 3=GND 4=Y 5=VCC
+*======================================================================================
+.subckt LVC1G08_BEH A B GND Y VCC
+B1 O 0 V = V(GND)+V(VCC,GND)*0.25*(1+tanh(40*(V(A,GND)-0.5*V(VCC,GND))))*(1+tanh(40*(V(B,GND)-0.5*V(VCC,GND))))
+R1 O Y 25
+Ra A GND 1e9
+Rb B GND 1e9
+Rsup VCC GND 1e6
+.ends LVC1G08_BEH
+
+*======================================================================================
+* LTV-817 / PC817 (U25)  pins: 1=A 2=K 3=E 4=C     CTR = 1 (datasheet 0.5..6)
+*======================================================================================
+.subckt PC817_BEH A K E C
+D1 A AI D_IRLED
+Vs AI K 0
+Hif IF 0 Vs 1
+Rif IF 0 1e6
+Bce C E I = max(V(IF),0)*tanh(max(V(C,E),0)/0.15)
+Rleak C E 1e9
+.model D_IRLED D(is=1e-14 n=1.6 rs=2 cjo=30p)
+.ends PC817_BEH
+
+*======================================================================================
+* TMUX6121 (U27)  pins: 1=SEL1 2=S1 3=D1 4=D2 5=S2 6=VSS 7=NC 8=GND 9=VDD 10=SEL2
+*   SELx high (> ~1 V above GND) = switch ON.  Ron 125 ohm, 3 pF per terminal.
+*   (No charge-injection model: ~1 pC on the real part.)
+*======================================================================================
+.subckt TMUX6121_BEH SEL1 S1 D1 D2 S2 VSS NC GND VDD SEL2
+Sw1 S1 D1 SEL1 GND SW_TMUX
+Sw2 S2 D2 SEL2 GND SW_TMUX
+Cs1 S1 0 3p
+Cd1 D1 0 3p
+Cs2 S2 0 3p
+Cd2 D2 0 3p
+Rsel1 SEL1 GND 1e9
+Rsel2 SEL2 GND 1e9
+Rnc NC 0 1e9
+Rsup VDD VSS 300k
+.model SW_TMUX SW(vt=0.9 vh=0.2 ron=125 roff=1e11)
+.ends TMUX6121_BEH
+
+*======================================================================================
+* Linear regulators (2 V dropout, 0.05 ohm output, ~5 mA ground current)
+*======================================================================================
+.subckt L78_POS IN GND OUT params: vo=15
+Bo O 0 V = V(GND)+min({vo}, max(V(IN,GND)-2, 0))
+Ro O OUT 0.05
+Rq IN GND 3k
+.ends L78_POS
+.subckt L79_NEG GND VI VO params: vo=15
+Bo O 0 V = V(GND)-min({vo}, max(V(GND,VI)-2, 0))
+Ro O VO 0.05
+Rq GND VI 3k
+.ends L79_NEG
+* L7815/L7805 symbol pins: 1=IN 2=GND 3=OUT
+.subckt L7815_BEH IN GND OUT
+X1 IN GND OUT L78_POS vo=15
+.ends L7815_BEH
+.subckt L7805_BEH IN GND OUT
+X1 IN GND OUT L78_POS vo=5
+.ends L7805_BEH
+* L78L05_SO8 symbol: 1=OUT 2=GND 8=IN (other GND pins are on the same net)
+.subckt L78L05_BEH OUT GND IN
+X1 IN GND OUT L78_POS vo=5
+.ends L78L05_BEH
+* L7915/L7905 symbol pins: 1=GND 2=VI 3=VO
+.subckt L7915_BEH GND VI VO
+X1 GND VI VO L79_NEG vo=15
+.ends L7915_BEH
+.subckt L7905_BEH GND VI VO
+X1 GND VI VO L79_NEG vo=5
+.ends L7905_BEH
+
+*======================================================================================
+* Murata BLM31PG601SN1L ferrite bead (FB1, FB2): ~0.1 ohm DC, ~600 ohm at 100 MHz
+*======================================================================================
+.subckt FB_BLM31PG601 P1 P2
+R1 P1 M 0.1
+L1 M P2 1u
+Rp M P2 600
+.ends FB_BLM31PG601
+
+*======================================================================================
+* Diodes / LEDs
+*======================================================================================
+.model BAS116   D(is=1e-12 n=1.75 rs=1.5 cjo=2p tt=3u bv=85 ibv=1n)
+.model BAV199   D(is=1e-12 n=1.75 rs=1.5 cjo=1.5p tt=3u bv=85 ibv=1n)
+.model D1N4148W D(is=2.52n n=1.752 rs=0.568 cjo=4p m=0.4 tt=20n bv=100 ibv=100u)
+.model BAT54W   D(is=2e-7 n=1.05 rs=2 cjo=10p bv=30 ibv=1u)
+.model SS34     D(is=2e-5 n=1.2 rs=0.03 cjo=300p bv=40 ibv=0.5m)
+* red / yellow / green 0805 LEDs ~1.9-2.0 V at 10 mA; blue ~2.8 V
+.model LED_RYG  D(is=1e-20 n=1.8 rs=5 cjo=20p)
+.model LED_BLUE D(is=1e-25 n=2.0 rs=10 cjo=20p)
+* BAV199 (D4) SOT-23 series pair: pin1 = anode D1, pin3 = common, pin2 = cathode D2
+.subckt BAV199X A1 K2 CM
+D1 A1 CM BAV199
+D2 CM K2 BAV199
+.ends BAV199X
+
+*======================================================================================
+* Switches / pot-with-switch
+*======================================================================================
+* SPDT, KiCad Switch:SW_SPDT: pin 2 (B) is common.  pos=0 -> B-A,  pos=1 -> B-C
+.subckt SPDT_SW A B C params: pos=0
+Rba B A {pos < 0.5 ? 0.05 : 1e9}
+Rbc B C {pos < 0.5 ? 1e9 : 0.05}
+.ends SPDT_SW
+* DPDT, KiCad Switch:SW_DPDT_x2: pins 2 and 5 are commons.  pos=0 -> B-A,  pos=1 -> B-C
+.subckt DPDT_SW A1 B1 C1 A2 B2 C2 params: pos=0
+Rba1 B1 A1 {pos < 0.5 ? 0.05 : 1e9}
+Rbc1 B1 C1 {pos < 0.5 ? 1e9 : 0.05}
+Rba2 B2 A2 {pos < 0.5 ? 0.05 : 1e9}
+Rbc2 B2 C2 {pos < 0.5 ? 1e9 : 0.05}
+.ends DPDT_SW
+* P091S pot + rotary switch (RV2). pins 1,3 = track ends, 2 = wiper, 4-5 = switch.
+*   pos=0 -> wiper at pin 1,  pos=1 -> wiper at pin 3;  sw=1 closed, sw=0 open
+.subckt P091S_POTSW P1 P2 P3 P4 P5 params: r=10k pos=0.5 sw=1
+R12 P1 P2 {max(r*pos, 0.01)}
+R23 P2 P3 {max(r*(1-pos), 0.01)}
+Rsw P4 P5 {sw > 0.5 ? 0.05 : 1e9}
+.ends P091S_POTSW
+
+*======================================================================================
+* Stimulus-sheet helper: simple optical plant for closing the intensity loop
+*   OUT = vofs + gain * (lowpass(fp) of IN) delayed by td, 50 ohm source
+*   Physical sign: more RF drive -> more light -> larger photodiode voltage (gain > 0).
+*======================================================================================
+.subckt PLANT_AOM IN OUT params: gain=0.25 fp=1e6 td=150n vofs=0.2
+Rin IN 0 1e6
+E1 A 0 IN 0 {gain}
+R1 A B 1k
+C1 B 0 {1/(6.2832e3*fp)}
+E2 C 0 B 0 1
+T1 C 0 D 0 Z0=50 TD={td}
+Rt D 0 50
+B3 E 0 V = V(D)+{vofs}
+Ro E OUT 50
+.ends PLANT_AOM
+
+*======================================================================================
+* OPA189 (U6, U7, U9, U15-U20, U22-U24)   pins: 3=INP 2=INN 7=VCC 4=VEE 6=OUT
+*   Behavioral stand-in for TI's OPAx189.LIB, which needs PSpice mode and failed in
+*   KiCad's ngspice ("Undefined parameter [temp]").  GBW 14 MHz, SR 20 V/us, AOL 120 dB,
+*   rail-to-rail output (~0.1 V).  Not modelled: chopper ripple, input CM limit (V+ - 2.5 V).
+*======================================================================================
+.subckt OPA189_BEH INP INN VCC VEE OUT
+X1 INP INN VCC VEE OUT OPAMP_GEN gbw=14e6 aol=1e6 sr=20e6 vh=0.1 fp2=40e6 rout=10
+.ends OPA189_BEH
+
+*======================================================================================
+* BUF634A (U21)   pins: 3=IN 6=OUT 7=VCC 4=VEE 1=BW 9=EP
+*   Unity-gain buffer, ~100 MHz (BW pin to V- through 3.3k: between the 35 MHz and
+*   210 MHz settings), ~4 ohm output, swings to ~1.2 V of each rail.  No current limit.
+*======================================================================================
+.subckt BUF634A_BEH IN OUT VCC VEE BW EP
+Rin IN 0 1e9
+E1 A 0 IN 0 1
+R1 A B 1e3
+C1 B 0 1.59p
+B2 C 0 V = min(max(V(B), V(VEE)+1.2), V(VCC)-1.2)
+Ro C OUT 4
+Rbw BW 0 1e9
+Rep EP 0 1e9
+Rsup VCC VEE 1e6
+.ends BUF634A_BEH
+
+*======================================================================================
+* Potentiometer (RV1, RV3-RV9): plain resistors, no XSPICE code model needed.
+*   pins R0 (1), W (2, wiper), R1 (3).  pos=0 -> wiper at R0, pos=1 -> wiper at R1.
+*======================================================================================
+.subckt POT3 R0 W R1 params: r=10k pos=0.5
+Ra R0 W {max(r*pos, 0.01)}
+Rb W R1 {max(r*(1-pos), 0.01)}
+.ends POT3
+
+*======================================================================================
+* PDH_PLANT  --  laser + cavity + PDH (sideband-on-sideband) error signal, for the
+*                stimulus sheet.
+* Inputs : FAST (laser fast current input), SLOW (piezo input),
+*          DIST (frequency disturbance, kdist kHz/V), INJ (loop-gain injection, V)
+* Outputs: ERR  (demodulated error, 50 ohm source)
+*          DETOUT  laser detuning from the cavity line, locked   (1 V = 1 kHz)
+*          FREEOUT what the detuning would be with no servo       (1 V = 1 kHz)
+*          LOOPX / LOOPY  loop-gain probe points: L(f) = -V(LOOPY)/V(LOOPX)
+*                 (injection INJ is added in series with the error signal, between
+*                  an ideal source and the 50 ohm output, so this ratio is exact)
+*
+* Laser detuning is computed in kHz (1 V = 1 kHz).
+*   kc   [kHz/V] carrier (fast) current tuning at the FAST input, flat to fmod [Hz]
+*   kth  [kHz/V] extra thermal current tuning below fth [Hz].  Same sign as kc here;
+*                make it NEGATIVE and larger than kc to try a diode whose thermal and
+*                carrier tuning have opposite signs (FM response flips phase).
+*   kpz  [kHz/V] piezo tuning at the SLOW input, 2nd-order resonance fpz [Hz], Q qpz
+*   f0   [kHz]   free-running detuning from the cavity line at t=0
+*   kdist[kHz/V] scale of the DIST input (frequency jumps / AC sensitivity runs)
+* Free-running laser noise (transient only, ngspice TRNOISE; 0 = off):
+*   nf   [kHz]   1/f^nalpha frequency-noise amplitude     nalpha  exponent (1 = 1/f)
+*   nw   [kHz]   white frequency-noise rms                 nt [s]  noise time step
+* Cavity + error signal:
+*   hwhm [kHz]   cavity half-width (10 kHz FWHM -> 5): the cavity pole
+*   vpp  [V]     error-signal peak-to-peak (into a high-Z load)
+*   fsb  [kHz]   PDH (sub-sideband) modulation frequency: the opposite-sign features
+*   td   [s]     pure delay: mixer low-pass filter + cables + laser driver
+* Error = vpp*[g(x) - g(x-w)/2 - g(x+w)/2], g(x)=x/(1+x^2), x=detuning/hwhm, w=fsb/hwhm
+* Defaults: ~1112 nm ECDL seed with a fast current input, 10 kHz cavity.  ESTIMATES.
+*======================================================================================
+.subckt PDH_PLANT FAST SLOW DIST INJ ERR DETOUT FREEOUT LOOPX LOOPY params: kc=20e3 kth=20e3 fth=100e3 fmod=20e6 kpz=50e3 fpz=2e3 qpz=3 hwhm=5 vpp=0.2 fsb=10e3 f0=2 kdist=1 td=100n nf=0 nalpha=1 nw=0 nt=1u
+Rf FAST 0 1e9
+Rs SLOW 0 1e9
+Rd DIST 0 1e9
+Ri INJ 0 1e9
+* fast current, carrier part
+Ec1 C1 0 FAST 0 1
+Rc1 C1 C2 1e3
+Cc1 C2 0 {1/(6.2832e3*fmod)}
+* fast current, thermal part
+Et1 T1 0 FAST 0 1
+Rt1 T1 T2 1e3
+Ct1 T2 0 {1/(6.2832e3*fth)}
+* piezo with mechanical resonance (series RLC low-pass)
+.param cpz=1e-6
+.param lpz={1/((6.2832*fpz)*(6.2832*fpz)*cpz)}
+.param rpz={sqrt(lpz/cpz)/qpz}
+Ep1 P1 0 SLOW 0 1
+Rp1 P1 P2 {rpz}
+Lp1 P2 P3 {lpz}
+Cp1 P3 0 {cpz}
+* free-running laser frequency noise [kHz] (transient only)
+Vnz NZ 0 DC 0 TRNOISE({nw} {nt} {nalpha} {nf})
+Rnz NZ 0 1e9
+* free-running detuning [kHz] and detuning with the servo acting [kHz]
+Bfree FREE 0 V = {f0} + {kdist}*V(DIST) + V(NZ)
+Bdet DET 0 V = V(FREE) + {kc}*V(C2) + {kth}*V(T2) + {kpz}*V(P3)
+Efo FREEOUT 0 FREE 0 1
+Edo DETOUT 0 DET 0 1
+* cavity: the field follows the detuning with a pole at the half-width
+Rcav DET DCV 1e3
+Ccav DCV 0 {1/(6.2832e6*hwhm)}
+* dispersive PDH error signal with the two opposite-sign sideband features
+Berr E0 0 V = {vpp}*( V(DCV)/{hwhm}/(1+V(DCV)*V(DCV)/({hwhm}*{hwhm})) - 0.5*(V(DCV)-{fsb})/{hwhm}/(1+(V(DCV)-{fsb})*(V(DCV)-{fsb})/({hwhm}*{hwhm})) - 0.5*(V(DCV)+{fsb})/{hwhm}/(1+(V(DCV)+{fsb})*(V(DCV)+{fsb})/({hwhm}*{hwhm})) )
+* loop delay
+Ed1 D1 0 E0 0 1
+Tdl D1 0 D2 0 Z0=50 TD={td}
+Rtl D2 0 50
+* loop-gain injection in series with the error signal, then 50 ohm output
+Esum D3 0 D2 0 1
+Vinj_s D3 D3I 0
+Einj D3X D3I INJ 0 1
+Ro D3X ERR 50
+Elx LOOPX 0 D3X 0 1
+Ely LOOPY 0 D2 0 1
+.ends PDH_PLANT

@@ -1,0 +1,179 @@
+
+**** 06/04/21 16:43:36 ******* PSpice 17.4.0 (Nov 2018) ******* ID# 0 ********
+
+ ** Profile: "SCHEMATIC1-TransientAnalysis"  [ C:\Users\a0232073\Downloads\VCA810\vca810-pspicefiles\schematic1\transientanalysis.sim
+
+
+ ****     CIRCUIT DESCRIPTION
+
+
+******************************************************************************
+
+
+
+
+** Creating circuit file "TransientAnalysis.cir" 
+** WARNING: THIS AUTOMATICALLY GENERATED FILE MAY BE OVERWRITTEN BY SUBSEQUENT SIMULATIONS
+
+*Libraries: 
+* Profile Libraries :
+* Local Libraries :
+.LIB "../../../VCA810.lib" 
+* From [PSPICE NETLIST] section of C:\SPB_Data\cdssetup\OrCAD_PSpiceTIPSpice_Install\17.4.0\PSpice.ini file:
+.lib "nom_pspti.lib" 
+.lib "nom.lib" 
+
+*Analysis directives: 
+.TRAN  0 100ns 0 0.1e-9 
+.OPTIONS ADVCONV
+.OPTIONS FILEMODELSEARCH
+.PROBE64 N([OUT])
+.INC "..\SCHEMATIC1.net" 
+
+
+
+**** INCLUDING SCHEMATIC1.net ****
+* source VCA810
+X_U1         N00865 GND GAIN OUT VCC VEE N00887 VCA810
+V_V1         VCC 0 5Vdc
+V_V2         VEE 0 -5Vdc
+V_V3         GAIN 0 -2Vdc
+V_V4         GND 0 0
+V_V5         N00887 N00865  AC 1
++SIN 0 0.01 100e6 0 0 0
+
+**** RESUMING TransientAnalysis.cir ****
+.END
+
+**** 06/04/21 16:43:36 ******* PSpice 17.4.0 (Nov 2018) ******* ID# 0 ********
+
+ ** Profile: "SCHEMATIC1-TransientAnalysis"  [ C:\Users\a0232073\Downloads\VCA810\vca810-pspicefiles\schematic1\transientanalysis.sim
+
+
+ ****     Diode MODEL PARAMETERS
+
+
+******************************************************************************
+
+
+
+
+               X_U1.DX         X_U1.DZ         
+          IS    1.000000E-15    1.000000E-15 
+          BV  200              50            
+
+
+**** 06/04/21 16:43:36 ******* PSpice 17.4.0 (Nov 2018) ******* ID# 0 ********
+
+ ** Profile: "SCHEMATIC1-TransientAnalysis"  [ C:\Users\a0232073\Downloads\VCA810\vca810-pspicefiles\schematic1\transientanalysis.sim
+
+
+ ****     BJT MODEL PARAMETERS
+
+
+******************************************************************************
+
+
+
+
+               X_U1.N          X_U1.P          
+               NPN             PNP             
+       LEVEL    1               1            
+          IS    1.000000E-12    1.000000E-12 
+          BF  193              96            
+          NF    1               1            
+          BR    1               1            
+          NR    1               1            
+         ISS    0               0            
+          RE    0               0            
+          RC    0               0            
+         CJE    0               0            
+         VJE     .75             .75         
+         CJC    0               0            
+         VJC     .75             .75         
+         MJC     .33             .33         
+        XCJC    1               1            
+         CJS    0               0            
+         VJS     .75             .75         
+          KF    0               0            
+          AF    1               1            
+          CN    2.42            2.2          
+           D     .87             .52         
+
+
+**** 06/04/21 16:43:36 ******* PSpice 17.4.0 (Nov 2018) ******* ID# 0 ********
+
+ ** Profile: "SCHEMATIC1-TransientAnalysis"  [ C:\Users\a0232073\Downloads\VCA810\vca810-pspicefiles\schematic1\transientanalysis.sim
+
+
+ ****     INITIAL TRANSIENT SOLUTION       TEMPERATURE =   27.000 DEG C
+
+
+******************************************************************************
+
+
+
+ NODE   VOLTAGE     NODE   VOLTAGE     NODE   VOLTAGE     NODE   VOLTAGE
+
+
+(  GND)    0.0000  (  OUT)    0.0000  (  VCC)    5.0000  (  VEE)   -5.0000      
+
+( GAIN)   -2.0000  (N00865)-5.934E+06 (N00887)-5.934E+06 (X_U1.10)    4.2803    
+
+(X_U1.11)   -4.3118                   (X_U1.12)  100.0400                       
+
+(X_U1.13)   -1.4890                   (X_U1.20)    2.4061                       
+
+(X_U1.21)    2.4061                   (X_U1.24)    4.2816                       
+
+(X_U1.26)-5.934E+06                   (X_U1.27)    3.5631                       
+
+(X_U1.28)    3.5631                   (X_U1.29)    4.2816                       
+
+(X_U1.31)    0.0000                   (X_U1.41)    0.0000                       
+
+(X_U1.42)  -29.5400                   (X_U1.43)   29.5400                       
+
+(X_U1.44)  100.0000                   (X_U1.45) -100.0000                       
+
+(X_U1.51)     .1833                   (X_U1.52)    -.1833                       
+
+(X_U1.53)    4.7449                   (X_U1.54)    4.7449                       
+
+(X_U1.55)    0.0000                   
+
+
+
+
+    VOLTAGE SOURCE CURRENTS
+    NAME         CURRENT
+
+    V_V1        -2.413E-02
+    V_V2         2.803E-02
+    V_V3         3.959E-06
+    V_V4        -6.026E-12
+    V_V5         0.000E+00
+    X_U1.V53    -1.843E-13
+    X_U1.V54    -1.843E-13
+
+    TOTAL POWER DISSIPATION   2.61E-01  WATTS
+
+
+
+          JOB CONCLUDED
+
+**** 06/04/21 16:43:36 ******* PSpice 17.4.0 (Nov 2018) ******* ID# 0 ********
+
+ ** Profile: "SCHEMATIC1-TransientAnalysis"  [ C:\Users\a0232073\Downloads\VCA810\vca810-pspicefiles\schematic1\transientanalysis.sim
+
+
+ ****     JOB STATISTICS SUMMARY
+
+
+******************************************************************************
+
+
+
+  License check-out time            =        7.44
+  Total job time (using Solver 1)   =        1.44
+
